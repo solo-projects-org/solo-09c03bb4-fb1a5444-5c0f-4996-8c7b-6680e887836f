@@ -1,0 +1,4 @@
+# 本地自测用（镜像内不需要）
+-r requirements.txt
+httpx==0.29.0
+pytest==9.2.0

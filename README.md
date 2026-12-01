@@ -27,6 +27,31 @@
 
 本例：11 只表、4 个内部节点（秩 4）⇒ 每档只存 **7 条**，丢弃 `M01/M02/M04/M06`。
 
+## 抽查：只核对点名的水表
+
+审计日报往往只点名几只表，无需回读整表。`GET /archives/{id}/full` 支持可选表号列表
+（查询参数 `meter_ids`，逗号分隔，也可重复传入；自动去空白去重）：
+
+- 传入原档或勘误档的档号，返回**档号、所选表的整数读数**及每表 `stored`（留存直取）/
+  `reconstructed`（等式推算）标记；
+- 只读取**当档直接选中的留存值**，以及**确实会影响所选推算结果的留存值**；几只表共用的
+  留存值只取一次（响应里的 `required_retained_meter_ids` 即本次实际依赖的最小留存集）；
+- **无关留存值缺失时照常出数**；缺所需读数时返回 404 并在 `missing_meter_ids` 列出缺失
+  表号，整次抽查不出数；
+- 不传 `meter_ids`（或传空）时按原方式回读整表，响应结构保持不变。
+
+### 为什么能只取最少留存值
+
+被丢弃列线性无关 ⇒ 丢弃管段在管网图上构成一片**森林**，每个连通分量至多含一个边界节点
+（启动时构建一次，记为 `DroppedForest`）。每只丢弃表是某内部节点 `c` 到其父节点的树边，
+对完整子树 `T(c)` 做整体流量守恒：子树内部管段在节点方程求和时两两抵消，该丢弃表的读数
+只由**跨过 `T(c)` 边界的留存管段**决定。因此：
+
+- 依赖集 = 各目标子树跨边界留存管段的并集，天然最小、共用只取一次；
+- 森林索引只存邻接表/父子表/遍历序，**常驻空间随节点数与管段数之和线性增长**
+  （无稠密矩阵、不预存每表依赖集）；抽查的临时计算也是 O(|V|+|E|)。
+
+
 ## 运行
 
 ```bash
@@ -50,7 +75,7 @@ uvicorn app.main:app --port 8000 # DB_PATH 环境变量可改库文件路径，�
 | POST | `/archives` | 提交一天的完整抄表数（整立方米）。全部水表各一条、各内部节点配平才入档（201）；否则 400 并列出失衡节点，什么都不写 |
 | GET | `/archives` | 全部档号一览（含勘误谱系 `parent_id`） |
 | GET | `/archives/{id}` | 按档号取回库中实际留存的内容（最少条数的原始读数） |
-| GET | `/archives/{id}/full` | 按档号取回全套原始读数：留存直取 + 等式复原，并标注每条来源 |
+| GET | `/archives/{id}/full` | 按档号取回全套原始读数：留存直取 + 等式复原，并标注每条来源。带可选 `meter_ids` 时为抽查模式：只回所选表的整数读数与 stored/reconstructed 标记，只读取所需的最少留存值；缺所需读数时 404 并列出缺失表号 |
 | POST | `/archives/{id}/corrections` | 勘误：只列要改的读数，未列出的沿用原值。改后失衡则整批退回（400，不发档号）；配平才另发档号（201，`parent_id` 指向原档），原档照常可查 |
 
 示例：
@@ -65,13 +90,21 @@ curl -X POST localhost:8000/archives -H 'Content-Type: application/json' -d '{
 # 勘误（沿流向补偿，配平）
 curl -X POST localhost:8000/archives/1/corrections -H 'Content-Type: application/json' -d '{
   "readings": {"M01":105,"M03":65,"M05":55,"M06":65,"M08":105}}'
+
+# 抽查：只点名几只表（留存表直取、丢弃表推算；只返回这些表及其来源标记）
+curl 'localhost:8000/archives/1/full?meter_ids=M01,M08'
+# 逗号分隔或重复查询参数都支持，自动去重
+curl 'localhost:8000/archives/1/full?meter_ids=M01,M06,M01'
+curl 'localhost:8000/archives/1/full?meter_ids=M01&meter_ids=M06'
+# 勘误档同样可抽查（档号换成勘误档号即可）
+curl 'localhost:8000/archives/2/full?meter_ids=M06,M03'
 ```
 
 ## 测试
 
 ```bash
 pip install -r requirements-dev.txt
-python3 -m pytest tests/ -q     # 12 个用例
+python3 -m pytest tests/ -q     # 28 个用例（含 16 个抽查用例）
 ```
 
 ## 设计说明与取舍

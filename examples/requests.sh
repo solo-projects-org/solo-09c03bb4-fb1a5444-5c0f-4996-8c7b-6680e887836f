@@ -60,3 +60,28 @@ curl -s "$BASE/archives/$AID/full" | pp
 echo
 echo "== 10. 全部档号一览 =="
 curl -s "$BASE/archives" | pp
+
+echo
+echo "== 11. 抽查：只点名一只推算表 M01（只回它的整数读数与来源标记）=="
+curl -s "$BASE/archives/$AID/full?meter_ids=M01" | pp
+
+echo
+echo "== 12. 抽查：多表混合（M01 推算 + M08 留存直取），逗号分隔 =="
+curl -s "$BASE/archives/$AID/full?meter_ids=M01,M08" | pp
+
+echo
+echo "== 13. 抽查：逗号列表与重复参数两种写法、表号重复（自动去重）=="
+curl -s "$BASE/archives/$AID/full?meter_ids=M01,M06,M01" | pp
+curl -s "$BASE/archives/$AID/full?meter_ids=M01&meter_ids=M06&meter_ids=M01" | pp
+
+echo
+echo "== 14. 抽查勘误档（档号 $CID）：M06 推算、M03 留存 =="
+curl -s "$BASE/archives/$CID/full?meter_ids=M06,M03" | pp
+
+echo
+echo "== 15. 抽查未知表号（400，列出 unknown）=="
+curl -s -w '\nHTTP %{http_code}\n' "$BASE/archives/$AID/full?meter_ids=M99"
+
+echo
+echo "== 16. 不传表号仍按原方式回读整表（向后兼容）=="
+curl -s "$BASE/archives/$AID/full" | pp
